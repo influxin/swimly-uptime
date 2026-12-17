@@ -1,0 +1,40 @@
+name: uptime
+
+# Watches the Swimly API from outside. Contains nothing but this file: no source, no secrets.
+# /ready runs a real query on the database, so a dead database or a broken connection string
+# fails here while /health would still answer 200. A failed run is the alert: GitHub emails the
+# account that owns this repository.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      path:
+        description: 'Path to probe (default /ready)'
+        required: false
+        default: '/ready'
+
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: probe the API
+        env:
+          BASE: https://swim-platform-api.onrender.com
+          PATH_TO_PROBE: ${{ inputs.path || '/ready' }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/body.json -w '%{http_code}' --max-time 30 "$BASE$PATH_TO_PROBE" || echo "000")
+          echo "GET $BASE$PATH_TO_PROBE -> $code"
+          cat /tmp/body.json 2>/dev/null || true
+          echo
+          if [ "$code" != "200" ]; then
+            echo "::error::API probe failed with HTTP $code"
+            exit 1
+          fi
+          grep -q '"ready":true' /tmp/body.json || { echo "::error::API answered 200 but is not ready"; exit 1; }
